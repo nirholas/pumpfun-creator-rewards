@@ -1,47 +1,41 @@
 'use strict';
-const SWAP_API = 'https://swap-api.pump.fun';
-const FRONTEND = 'https://frontend-api-v3.pump.fun';
-const HEADERS  = { 'User-Agent': 'pumpfun-creator-fees/0.1', 'Origin': 'https://pump.fun', 'Accept': 'application/json' };
-
-async function getJson(url) {
-  const res = await fetch(url, { headers: HEADERS });
-  if (!res.ok) return null;
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
-}
+const { fetchCoin, fetchTimelinePage } = require('../lib/pump.js');
+const { InputError, NotFoundError } = require('../lib/errors.js');
+const { isAddress, stringParam } = require('../lib/validate.js');
+const { sendOk, sendError } = require('../lib/http.js');
 
 module.exports = async function handler(req, res) {
-  const { q, cursor } = req.query;
-  if (!q) { res.status(400).json({ error: 'missing mint address' }); return; }
-
   try {
-    const [coin, timelineData] = await Promise.all([
-      getJson(`${FRONTEND}/coins-v2/${encodeURIComponent(q)}`),
-      getJson(`${SWAP_API}/v1/coins/${encodeURIComponent(q)}/timeline?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
-    ]);
+    const q = stringParam(req.query, 'q');
+    if (!isAddress(q)) throw new InputError('`q` must be a coin mint address');
+    const cursor = stringParam(req.query, 'cursor', { optional: true });
 
-    if (!coin) { res.status(404).json({ error: 'coin not found' }); return; }
+    const [coin, timeline] = await Promise.all([fetchCoin(q), fetchTimelinePage(q, { cursor })]);
+    if (!coin) throw new NotFoundError('coin not found');
 
-    res.setHeader('cache-control', 'public, s-maxage=30, stale-while-revalidate=120');
-    res.status(200).json({
-      coin: {
-        mint:            coin.mint,
-        name:            coin.name,
-        symbol:          coin.symbol,
-        image:           coin.image_uri,
-        description:     coin.description,
-        marketCapUsd:    coin.usd_market_cap,
-        athMarketCapUsd: coin.ath_market_cap,
-        createdTimestamp: coin.created_timestamp,
-        twitter:         coin.twitter,
-        website:         coin.website,
-        creator:         coin.creator,
-        complete:        coin.complete,
+    sendOk(
+      res,
+      {
+        coin: {
+          mint: coin.mint,
+          name: coin.name,
+          symbol: coin.symbol,
+          image: coin.image_uri,
+          description: coin.description,
+          marketCapUsd: coin.usd_market_cap,
+          athMarketCapUsd: coin.ath_market_cap,
+          createdTimestamp: coin.created_timestamp,
+          twitter: coin.twitter,
+          website: coin.website,
+          creator: coin.creator,
+          complete: coin.complete,
+        },
+        items: timeline.items,
+        pagination: timeline.pagination,
       },
-      items:      timelineData?.items ?? [],
-      pagination: timelineData?.pagination ?? { hasMore: false },
-    });
+      'public, s-maxage=30, stale-while-revalidate=120'
+    );
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendError(res, err);
   }
 };
