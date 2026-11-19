@@ -204,3 +204,21 @@ test('a mint lookup falls back to the creator when the RPC is unavailable', asyn
   assert.equal(resolved.wallet, creator);
   assert.equal(resolved.onChainRecipients, null);
 });
+
+test('a sharing config too short to hold its share list is ignored, not a crash', async (t) => {
+  const mint = addr('short-config-mint');
+  const creator = addr('short-config-creator');
+  const bondingCurve = addr('short-config-bc');
+  const config = addr('short-config');
+  const bcData = Buffer.alloc(120);
+  Buffer.from(b58decPubkey(config)).copy(bcData, 49);
+
+  installFetch(t, [
+    [/coins-v2\//, () => json({ mint, creator, bonding_curve: bondingCurve })],
+    [(url, init) => rpcAddress(init) === bondingCurve, () => rpcAccount({ owner: 'x', lamports: 1, data: [bcData.toString('base64'), 'base64'] })],
+    [(url, init) => rpcAddress(init) === config, () => rpcAccount({ owner: PFEE_PROGRAM, lamports: 1, data: [Buffer.alloc(40).toString('base64'), 'base64'] })],
+  ]);
+  const resolved = await resolveInput(mint);
+  assert.equal(resolved.wallet, creator);
+  assert.equal(resolved.onChainRecipients, null);
+});
