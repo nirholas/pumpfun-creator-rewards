@@ -77,3 +77,38 @@ test('fees: a social vault owned by the pfee program resolves', async (t) => {
   assert.equal(r.body.resolved.wallet, 'G7kMSSkTWt5wP2UrqV5RWq9kuuppihXfCRmrmvTc56TH');
   assert.equal(r.body.resolved.numericId, '1234567');
 });
+
+test('fees: input that is not an address or username is a 400 with no upstream call', async (t) => {
+  installFetch(t, []);
+  for (const q of ['..', '../coins-v2', 'a b', 'pump:..', 'github:-bad', 'x:not a handle', 'constructor:foo']) {
+    const r = await invoke(fees, { q });
+    assert.equal(r.status, 400, q);
+  }
+});
+
+test('fees: a repeated q is a 400', async () => {
+  const r = await invoke(fees, { q: ['a', 'b'] });
+  assert.equal(r.status, 400);
+});
+
+test('fees: an upstream profile with a non-address wallet is refused', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { calls } = installFetch(t, [
+    [/frontend-api-v3\.pump\.fun\/users\//, () => json({ address: '..', username: 'mallory' })],
+  ]);
+  const r = await invoke(fees, { q: 'mallory' });
+  assert.equal(r.status, 502);
+  assert.equal(calls.length, 1, 'nothing is fetched with the bad wallet');
+});
+
+test('fees: an unknown bare name falls back to GitHub only when it is a valid GitHub login', async (t) => {
+  const { calls } = installFetch(t, [
+    [/frontend-api-v3\.pump\.fun\/users\//, () => new Response('', { status: 404 })],
+    [/api\.github\.com/, () => new Response('', { status: 404 })],
+  ]);
+  assert.equal((await invoke(fees, { q: 'no_such_user' })).status, 404);
+  assert.equal(calls.filter((c) => c.url.includes('github')).length, 0, 'underscores are not valid in GitHub logins');
+
+  assert.equal((await invoke(fees, { q: 'no-such-user' })).status, 404);
+  assert.equal(calls.filter((c) => c.url.includes('github')).length, 1);
+});
