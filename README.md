@@ -47,6 +47,23 @@ that the identity created or endorses a token.
 
 ## API
 
+All endpoints are `GET` (or `HEAD`) and return JSON.
+
+`q` accepts a coin mint or wallet address (32 to 44 base58 characters), a pump.fun username, or `platform:user`: `github:` (alias `gh:`) and `pump:` take a username, `x:` (alias `twitter:`) takes a handle or numeric id, and `tiktok:`, `discord:`, `reddit:`, `youtube:` and `twitch:` take the numeric user id. A bare name pump.fun does not know is also tried as a GitHub login. Malformed input is rejected with `400` before any upstream call.
+
+Errors are `{ "error": "..." }`, never cached:
+
+| Status | Meaning |
+|---|---|
+| `400` | Missing, repeated or malformed parameter |
+| `404` | Well-formed input that resolves to nothing |
+| `429` | This client is over the rate limit (see `Retry-After`) |
+| `502` | An upstream service failed or returned something unusable |
+| `503` | An upstream service is rate-limiting this server |
+| `504` | An upstream service timed out (each call is capped at 10s) |
+
+Amounts carry an exact `lamports` integer string alongside `sol` and `usd`. `sol` is a convenience number (lamports / 1e9 as a double), so use `lamports` where exactness matters.
+
 ### `GET /api/fees?q=<mint|wallet|username>`
 
 Fast summary: the resolved identity, lifetime totals, and every coin sharing fees with the wallet (fully paginated — a creator with 53 coins returns 53, not the first page).
@@ -57,10 +74,14 @@ Fast summary: the resolved identity, lifetime totals, and every coin sharing fee
   "resolved": {
     "type": "mint" | "wallet" | "username" | "social",
     "wallet": "...",
-    "mint": "...",         // present when type=mint
-    "username": "...",     // present when known
-    "coinMeta": { ... },   // present when type=mint
-    "profile": { ... }     // present when wallet has a pump profile
+    "mint": "...",         // set when type=mint, else null
+    "platform": "github",  // set for platform:user lookups, else null
+    "username": "...",     // set when known, else null
+    "numericId": "...",    // the platform user id, for type=social
+    "coinMeta": { ... },   // set when type=mint
+    "sharingConfigAddress": "...", // type=mint: the on-chain fee-sharing config, when readable
+    "onChainRecipients": [ { "wallet": "...", "bps": 10000, "sharePct": 100 } ],
+    "profile": { ... }     // set when the wallet has a pump.fun profile
   },
   "totals": {
     "shareholderClaimed":     { "lamports": "...", "sol": "...", "usd": "..." },
@@ -98,14 +119,16 @@ The intelligence view. Same shape, plus what each coin actually paid. Walks one 
       "shareOfEarningsPct": 89.4,   // this coin's cut of everything the wallet was paid
       "distributions": 127,          // number of payouts
       "firstEarnedAt": "2026-06-08T20:50:01.000Z",
-      "lastEarnedAt":  "2026-07-12T09:14:03.000Z"
+      "lastEarnedAt":  "2026-07-12T09:14:03.000Z",
+      "earningsTruncated": false    // true if the timeline was too long to read in full (30 pages of 100)
     }
   ],
   "insights": {
     "coinCount": 53,
     "earningCoinCount": 37,
     "silentCoinCount": 16,        // share fees but have never paid a lamport
-    "distributed": { "sol": 3193.96, "usd": 243662.4 },
+    "truncatedCoinCount": 0,      // coins with earningsTruncated, whose totals may be low
+    "distributed": { "lamports": "...", "sol": 3193.96, "usd": 243662.4 },
     "unclaimed":   { "sol": "86.73", "usd": "6626.76" },
     "last30d":     { "sol": 939.69, "usd": 71688.2 },
     "lastEarnedAt": "2026-07-12T09:14:03.000Z",
@@ -125,31 +148,42 @@ The intelligence view. Same shape, plus what each coin actually paid. Walks one 
 
 ### `GET /api/timeline?q=<mint>&cursor=<cursor>`
 
-A coin's raw event feed: creation, fee-sharing config changes, and every distribution with its transaction signature. Paginated.
+A coin's raw event feed: creation, fee-sharing config changes, and every distribution with its transaction signature. Returns `coin` metadata, `items` and `pagination` (`hasMore`, `nextCursor`), 50 events per page; pass `nextCursor` back as `cursor`. `q` must be a mint address.
 
 ### `GET /api/xid?username=<x_handle>`
 
-Resolves an X/Twitter handle to the numeric user ID that pump.fun's social vaults are keyed by.
+Resolves an X/Twitter handle (with or without `@`) to the numeric user ID that pump.fun's social vaults are keyed by: `{ "id": "...", "username": "..." }`. X has no keyless lookup API, so this reads the public profile page and falls back to Nitter mirrors; expect it to be the least reliable endpoint.
 
 ## Data sources
 
 This is a thin proxy over Pump.fun's own public-but-undocumented APIs:
 
-- `https://swap-api.pump.fun/v1/fee-sharing/account/{wallet}/totals` — earnings (with optional `?mint=` filter)
+- `https://swap-api.pump.fun/v1/fee-sharing/account/{wallet}/totals` — wallet lifetime earnings (its `?mint=` filter is ignored upstream, see above)
 - `https://swap-api.pump.fun/v1/fee-sharing/account/{wallet}/shares` — per-coin sharing config
+- `https://swap-api.pump.fun/v1/coins/{mint}/timeline` — a coin's events, including every distribution
 - `https://frontend-api-v3.pump.fun/coins-v2/{mint}` — coin metadata + creator
 - `https://frontend-api-v3.pump.fun/users/{username|wallet}` — username → wallet
 
 These are the same endpoints the live pump.fun frontend calls. Not affiliated with Pump.fun.
 
+Identity lookups also use the Solana JSON-RPC (`getAccountInfo` for social vaults and fee-sharing configs), the GitHub users API (login → numeric id), and x.com or Nitter pages (X handle → id).
+
 ## Local dev
 
 ```bash
 npm install
-npm run dev          # vite on :3000, all three /api routes served by middleware
+npm run dev          # vite on :3000, all four /api routes served by middleware
 ```
 
 Open <http://localhost:3000> and try a mint, wallet, or username.
+
+Checks (the same ones CI runs):
+
+```bash
+npm run lint         # node --check on every JS file, JSON manifests parse
+npm test             # node:test suite; fetch is mocked, no network calls
+npm run build
+```
 
 To run the production server (built assets + API, exactly what the container runs):
 
@@ -163,7 +197,9 @@ One container serves everything:
 
 - `server.js` — Node HTTP server. Static UI from `dist/` (hashed assets cached forever, `index.html` revalidated), `/api/*` routed to the handlers, `/health` for the platform probe.
 - `lib/node-adapter.js` — maps the `api/*.js` handlers (written against the Vercel `req.query` / `res.status().json()` signature) onto plain Node request and response objects. Both `server.js` and the Vite dev server mount it, so a route that works in dev works in production.
-- `api/*.js` — the three endpoints. No database, no secrets, no state: every response is derived live from the pump.fun APIs and a Solana RPC call.
+- `api/*.js` — the four endpoints, thin wrappers that validate input and map errors to statuses.
+- `lib/pump.js` — input resolution, pagination and the earnings math. `lib/upstream.js` wraps every outbound call with a timeout and error mapping, `lib/validate.js` checks input, `lib/solana.js` does base58 and PDA derivation without an SDK, `lib/xid.js` resolves X handles, and `lib/rate-limit.js` throttles clients.
+- No database and no secrets: every response is derived live from upstream. The only state is an in-process cache (coin metadata for 2 minutes, per-coin earnings for 1 minute) and the rate-limit counters.
 
 ## Deploy (Google Cloud Run)
 

@@ -4,7 +4,7 @@ Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and ot
 
 ## What this repository is
 
-Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username.  Single-page web app with a JSON API. Live data, no mocks. Deploys to Vercel.
+Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username. Single-page web app with a JSON API. Live data, no mocks. Runs as one container on Google Cloud Run.
 
 - Homepage: https://nirholas.github.io/pumpfun-creator-rewards/
 - Source: https://github.com/nirholas/pumpfun-creator-rewards
@@ -13,10 +13,14 @@ Look up Pump.fun creator-reward earnings by coin mint, wallet address, or userna
 
 ## Repository layout
 
-- `api/`
+- `api/`: the four JSON endpoints (Vercel-style handlers)
+- `lib/`: pump.fun client, validation, upstream fetch, Solana helpers, Node adapter, rate limiter
+- `src/`: the Vite web app (`src/format.js` holds the DOM-free helpers)
+- `test/`: node:test suite; `test/helpers.js` mocks `fetch`, so tests never touch the network
+- `scripts/lint.js`: the lint check
+- `plugins/`: Claude Code plugin with the lookup skill
 - `docs/`
-- `lib/`
-- `src/`
+- `server.js`: production server
 - `README.md`
 - `LICENSE`
 - `package.json`
@@ -33,6 +37,8 @@ npm install
 | Task | Command |
 |---|---|
 | dev | `npm run dev` |
+| lint | `npm run lint` |
+| test | `npm test` |
 | start | `npm start` |
 | build | `npm run build` |
 | build image | `docker build .` |
@@ -41,6 +47,7 @@ Run the test and lint commands above before you consider a change finished. If a
 
 ## Conventions
 
+- Tests use `node:test` with `fetch` mocked through `test/helpers.js`; never add a test that calls pump.fun, GitHub, X or a Solana RPC for real.
 - `.env` files are gitignored; never commit credentials, and read configuration from environment variables.
 - Commit messages follow Conventional Commits (`type(scope): summary`), matching the existing history.
 - Read the surrounding code before adding to it, and match its naming, file organisation and error-handling style.

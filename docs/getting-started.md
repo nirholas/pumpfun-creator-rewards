@@ -10,11 +10,13 @@ npm install
 
 ## Verify the install
 
-Clone the repository and run its checks to confirm everything works on your machine:
+Clone the repository and run its checks to confirm everything works on your machine (Node 22 or newer):
 
 ```bash
 git clone https://github.com/nirholas/pumpfun-creator-rewards.git
 cd pumpfun-creator-rewards
+npm ci
+npm run lint && npm test && npm run build
 ```
 
 Available commands:
@@ -22,6 +24,8 @@ Available commands:
 | Command | Runs |
 |---|---|
 | `npm run dev` | `vite` |
+| `npm run lint` | `node scripts/lint.js` |
+| `npm test` | `node --test test/*.test.js` |
 | `npm run build` | `vite build` |
 | `npm run start` | `node server.js` |
 

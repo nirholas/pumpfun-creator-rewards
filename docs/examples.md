@@ -12,7 +12,7 @@ curl "https://pumpfun-creator-rewards-lp642k3kpa-uc.a.run.app/api/fees?q=<mint|w
 
 ```bash
 npm install
-npm run dev          # vite on :3000, all three /api routes served by middleware
+npm run dev          # vite on :3000, all four /api routes served by middleware
 ```
 
 ## Example 3

@@ -1,6 +1,6 @@
 # pumpfun-creator-rewards
 
-> Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username. Single-page web app with a JSON API. Live data, no mocks. Deploys to Vercel.
+> Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username. Single-page web app with a JSON API. Live data, no mocks. Runs as one container on Google Cloud Run.
 
 pumpfun-creator-rewards is an open-source repository by nirholas, part of the three.ws ecosystem.
 
