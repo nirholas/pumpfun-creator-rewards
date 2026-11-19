@@ -1,3 +1,5 @@
+import { escapeHtml, safeUrl, short, formatSol, formatUsd, fmtAgo, fmtDate, lamportsToSolString } from './format.js';
+
 // Gated lookups — must be declared before any lookup() call
 const GATED_WALLETS = new Set([
   '71zpR8ZGSo4tEgWf8AmyuPcx3fzYjqwTDSAuhwQxBmSd',
@@ -11,7 +13,43 @@ const input = document.getElementById('q');
 const result = document.getElementById('result');
 const button = form.querySelector('button');
 
-// Tab switching
+// Upstream images are untrusted: hide any that fail to load. One capturing
+// listener instead of inline onerror attributes, which a CSP would block.
+result.addEventListener(
+  'error',
+  (e) => {
+    if (e.target instanceof HTMLImageElement) e.target.style.display = 'none';
+  },
+  true
+);
+
+// Each lookup aborts the one before it, so a slow earlier response can never
+// overwrite the page for a newer query.
+let currentLookup = null;
+function startLookup() {
+  currentLookup?.abort();
+  currentLookup = new AbortController();
+  return currentLookup.signal;
+}
+
+// fetch + JSON with a readable error for non-2xx and non-JSON replies (a proxy
+// error page, say) instead of a JSON SyntaxError.
+async function getJson(url, signal) {
+  const res = await fetch(url, { signal });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    if (signal.aborted) throw signal.reason;
+  }
+  if (!res.ok || !data) throw new Error(data?.error || `request failed (${res.status})`);
+  return data;
+}
+
+const isAbort = (err) => err?.name === 'AbortError';
+
+// Tab switching. The wallet and mint tabs have an empty prefix: the API
+// detects those inputs itself.
 let activePrefix = '';
 document.querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => {
@@ -19,9 +57,7 @@ document.querySelectorAll('.tab').forEach((tab) => {
     tab.classList.add('active');
     activePrefix = tab.dataset.prefix;
     input.placeholder = tab.dataset.placeholder;
-    // Strip any existing prefix from the current input value
-    const bare = input.value.replace(/^[a-z]+:/i, '');
-    input.value = activePrefix && activePrefix !== 'wallet' && activePrefix !== 'mint' ? bare : bare;
+    input.value = input.value.replace(/^[a-z]+:/i, '');
     input.focus();
   });
 });
@@ -32,30 +68,30 @@ form.addEventListener('submit', async (e) => {
   if (!raw) return;
 
   const hasPrefix = /^[a-z]+:/i.test(raw);
-  const shouldPrefix = activePrefix && activePrefix !== 'wallet' && activePrefix !== 'mint';
-  let q = (shouldPrefix && !hasPrefix) ? activePrefix + raw : raw;
+  let q = activePrefix && !hasPrefix ? activePrefix + raw : raw;
+  let xHandle = null;
 
-  // For X tab with a non-numeric username, resolve to numeric ID first
+  // An X handle has to become the numeric id the vault is keyed by.
   if (q.startsWith('x:') && !/^x:\d+$/.test(q)) {
-    const xUsername = q.slice(2).trim();
+    const xUsername = q.slice(2).trim().replace(/^@/, '');
+    const signal = startLookup();
     button.disabled = true;
     result.hidden = false;
-    result.innerHTML = '<div class="loading">resolving @' + escapeHtml(xUsername) + '</div>';
+    result.innerHTML = `<div class="loading">resolving @${escapeHtml(xUsername)}</div>`;
     try {
-      const r = await fetch(`/api/xid?username=${encodeURIComponent(xUsername)}`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'not found');
+      const d = await getJson(`/api/xid?username=${encodeURIComponent(xUsername)}`, signal);
       q = `x:${d.id}`;
-      window._xUsernameHint = { id: d.id, username: xUsername };
+      xHandle = { id: d.id, username: xUsername };
     } catch (err) {
+      if (isAbort(err)) return;
       result.innerHTML = `<div class="err">error: couldn't resolve @${escapeHtml(xUsername)} — ${escapeHtml(err.message)}</div>`;
-      button.disabled = false;
       return;
+    } finally {
+      if (!signal.aborted) button.disabled = false;
     }
-    button.disabled = false;
   }
 
-  lookup(q);
+  lookup(q, { xHandle });
 });
 
 // Pick up ?q= from URL on load.
@@ -104,7 +140,10 @@ function promptPassword(onSuccess) {
   });
 }
 
-async function lookup(q) {
+// `xHandle` ({ id, username }) is set when the query is an X id resolved from a
+// handle, so errors can name the handle the user typed.
+async function lookup(q, { xHandle = null } = {}) {
+  const signal = startLookup();
   result.hidden = false;
   result.innerHTML = '<div class="loading">looking up</div>';
   button.disabled = true;
@@ -113,33 +152,32 @@ async function lookup(q) {
   try {
     // Quick gated-name check before fetching
     if (!unlockedSession && isGated(q, null)) {
-      button.disabled = false;
-      promptPassword(() => lookup(q));
+      promptPassword(() => lookup(q, { xHandle }));
       return;
     }
 
-    const res = await fetch(`/api/fees?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    if (!res.ok) {
-      let msg = data?.error || `request failed (${res.status})`;
-      // Replace numeric X ID in error with original username
-      const hint = window._xUsernameHint;
-      if (hint) msg = msg.replace(hint.id, '@' + hint.username).replace(/"(\d+)"/, `"@${hint.username}"`);
-      throw new Error(msg);
+    let data;
+    try {
+      data = await getJson(`/api/fees?q=${encodeURIComponent(q)}`, signal);
+    } catch (err) {
+      if (xHandle && !isAbort(err)) {
+        err.message = err.message.replaceAll(xHandle.id, `@${xHandle.username}`);
+      }
+      throw err;
     }
 
     // Gated wallet check after resolving
     if (isGated(q, data)) {
-      button.disabled = false;
-      promptPassword(() => lookup(q));
+      promptPassword(() => lookup(q, { xHandle }));
       return;
     }
 
-    render(data);
+    render(data, signal);
   } catch (err) {
+    if (isAbort(err)) return;
     result.innerHTML = `<div class="err">error: ${escapeHtml(err.message || String(err))}</div>`;
   } finally {
-    button.disabled = false;
+    if (!signal.aborted) button.disabled = false;
   }
 }
 
@@ -147,7 +185,7 @@ async function lookup(q) {
 let earningsData = null;
 let coinSort = 'earned';
 
-function render(data) {
+function render(data, signal) {
   const { resolved, totals, coins, coinsTruncated } = data;
   const isMint = resolved.type === 'mint';
   earningsData = null;
@@ -158,7 +196,7 @@ function render(data) {
     const c = resolved.coinMeta;
     head = `
       <div class="card-head">
-        ${c.image ? `<img src="${escapeAttr(c.image)}" alt="" onerror="this.style.display='none'">` : ''}
+        ${safeUrl(c.image) ? `<img src="${safeUrl(c.image)}" alt="">` : ''}
         <div>
           <p class="title">${escapeHtml(c.name || 'unknown')} <span style="color:var(--muted);font-weight:400">${escapeHtml(c.symbol || '')}</span></p>
           <p class="sub">creator: <a href="?q=${encodeURIComponent(resolved.wallet)}">${escapeHtml(short(resolved.wallet))}</a> · <a href="https://pump.fun/coin/${encodeURIComponent(resolved.mint)}" target="_blank" rel="noopener">view on pump.fun</a></p>
@@ -169,7 +207,7 @@ function render(data) {
     const label = p?.username ? `@${p.username}` : short(resolved.wallet);
     head = `
       <div class="card-head">
-        ${p?.profileImage ? `<img src="${escapeAttr(p.profileImage)}" alt="" onerror="this.style.display='none'">` : ''}
+        ${safeUrl(p?.profileImage) ? `<img src="${safeUrl(p.profileImage)}" alt="">` : ''}
         <div>
           <p class="title">${escapeHtml(label)}</p>
           <p class="sub">${escapeHtml(resolved.wallet)} · <a href="https://pump.fun/profile/${encodeURIComponent(resolved.wallet)}" target="_blank" rel="noopener">view on pump.fun</a></p>
@@ -263,27 +301,24 @@ function render(data) {
     });
   }
 
-  if (isMint && resolved.mint) loadTimeline(resolved.mint);
+  if (isMint && resolved.mint) loadTimeline(resolved.mint, signal);
 
   // The breakdown walks a timeline per coin, so it lands a beat after the
   // summary. Everything above stays usable while it does.
-  loadEarnings(data.query);
+  loadEarnings(data.query, signal);
 }
 
 function coinCountNote(totals) {
   if (!(totals?.mintCount > 0)) return '';
-  return `<p class="across">across ${totals.mintCount} coin${totals.mintCount === 1 ? '' : 's'}</p>`;
+  return `<p class="across">across ${escapeHtml(totals.mintCount)} coin${totals.mintCount === 1 ? '' : 's'}</p>`;
 }
 
-async function loadEarnings(q) {
+async function loadEarnings(q, signal) {
   const insights = document.getElementById('insights');
   if (insights) insights.innerHTML = `<div class="card insights-loading">crunching per-coin earnings</div>`;
 
   try {
-    const res = await fetch(`/api/earnings?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
-
+    const data = await getJson(`/api/earnings?q=${encodeURIComponent(q)}`, signal);
     earningsData = data;
     if (insights) insights.innerHTML = renderInsights(data);
     redrawCoinList();
@@ -291,6 +326,7 @@ async function loadEarnings(q) {
     const slot = document.getElementById('coin-earned');
     if (slot) slot.innerHTML = renderCoinEarned(data);
   } catch (err) {
+    if (isAbort(err)) return;
     // The summary above is still correct and useful — degrade, don't blank it.
     if (insights) {
       insights.innerHTML = `<div class="card insights-err">per-coin breakdown unavailable: ${escapeHtml(err.message || String(err))}</div>`;
@@ -373,6 +409,7 @@ function renderInsights(data) {
         on-chain distribution events. pump.fun only reports unclaimed fees at the wallet level
         (${formatSol(i.unclaimed?.sol ?? 0)} SOL still unclaimed), so it isn't attributed per coin.
       </p>
+      ${i.truncatedCoinCount > 0 ? `<p class="note">${i.truncatedCoinCount} coin${i.truncatedCoinCount === 1 ? ' has' : 's have'} a payout history too long to read in full, so ${i.truncatedCoinCount === 1 ? 'its total' : 'their totals'} may be low.</p>` : ''}
     </div>
   `;
 }
@@ -397,7 +434,7 @@ function redrawCoinList() {
   list.innerHTML = coins.map((c) => coinRow(c, max)).join('');
 }
 
-async function loadTimeline(mint, cursor = null) {
+async function loadTimeline(mint, signal, cursor = null) {
   const containerId = 'timeline-section';
   let container = document.getElementById(containerId);
   if (!container) {
@@ -409,9 +446,7 @@ async function loadTimeline(mint, cursor = null) {
 
   try {
     const url = `/api/timeline?q=${encodeURIComponent(mint)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
+    const data = await getJson(url, signal);
 
     const { items, pagination } = data;
     const distributions = (items || []).filter(e => e.eventType === 'distribution' && Number(e.totalDistributed) > 0);
@@ -430,19 +465,19 @@ async function loadTimeline(mint, cursor = null) {
           <div class="timeline" id="timeline-events">
             ${renderTimelineEvents(distributions, others)}
           </div>
-          ${pagination?.hasMore ? `<button class="load-more" data-mint="${escapeAttr(mint)}" data-cursor="${escapeAttr(pagination.nextCursor)}">load more</button>` : ''}
+          ${pagination?.hasMore ? `<button class="load-more" data-cursor="${escapeHtml(pagination.nextCursor)}">load more</button>` : ''}
         </div>
       `;
-      document.querySelector('.load-more')?.addEventListener('click', function () {
+      container.querySelector('.load-more')?.addEventListener('click', function () {
         this.disabled = true;
         this.textContent = 'loading...';
-        loadTimeline(mint, this.dataset.cursor);
+        loadTimeline(mint, signal, this.dataset.cursor);
       });
     } else {
       // Append more events
       const eventsEl = document.getElementById('timeline-events');
       if (eventsEl) eventsEl.insertAdjacentHTML('beforeend', renderTimelineEvents(distributions, others));
-      const btn = document.querySelector('.load-more');
+      const btn = container.querySelector('.load-more');
       if (btn) {
         if (pagination?.hasMore) {
           btn.dataset.cursor = pagination.nextCursor;
@@ -454,7 +489,18 @@ async function loadTimeline(mint, cursor = null) {
       }
     }
   } catch (err) {
-    if (!cursor) container.innerHTML = '';
+    if (isAbort(err)) return;
+    // The timeline is an extra: drop it on first-page failure, and let a failed
+    // "load more" be retried rather than leaving the button stuck.
+    if (!cursor) {
+      container.innerHTML = '';
+      return;
+    }
+    const btn = container.querySelector('.load-more');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'retry';
+    }
   }
 }
 
@@ -480,8 +526,7 @@ function renderTimelineEvents(distributions, configEvents) {
 
   // Distribution events
   for (const e of distributions) {
-    const lamports = Number(e.totalDistributed);
-    const sol = (lamports / 1e9).toFixed(4);
+    const sol = lamportsToSolString(e.totalDistributed, 4);
     html += `
       <div class="tl-event tl-distrib">
         <div class="tl-dot tl-dot--distrib"></div>
@@ -495,12 +540,6 @@ function renderTimelineEvents(distributions, configEvents) {
     `;
   }
   return html;
-}
-
-function fmtDate(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function renderTotals(t) {
@@ -536,8 +575,8 @@ function coinRow(c, max) {
     ? `mcap $${formatUsd(c.marketCapUsd, 0)}`
     : '';
 
-  const img = c.image
-    ? `<img src="${escapeAttr(c.image)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+  const img = safeUrl(c.image)
+    ? `<img src="${safeUrl(c.image)}" alt="" loading="lazy">`
     : '<div class="coin-noimg"></div>';
 
   let right;
@@ -587,49 +626,4 @@ function skeletonTotals() {
       `).join('')}
     </div>
   `;
-}
-
-// "3d ago", "5mo ago" — a payout's recency is the signal, not its wall-clock date.
-function fmtAgo(ts) {
-  const then = new Date(ts).getTime();
-  if (!Number.isFinite(then)) return '';
-  const days = Math.floor((Date.now() - then) / 86_400_000);
-  if (days <= 0) return 'today';
-  if (days === 1) return 'yesterday';
-  if (days < 30) return `${days}d ago`;
-  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
-  return `${Math.floor(days / 365)}y ago`;
-}
-
-function formatSol(s) {
-  const n = Number(s);
-  if (!Number.isFinite(n)) return '0';
-  if (n === 0) return '0';
-  if (n < 0.001) return n.toExponential(2);
-  if (n < 1) return n.toFixed(4);
-  if (n < 1000) return n.toFixed(3);
-  return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
-}
-
-function formatUsd(s, maxFrac = 2) {
-  const n = Number(s);
-  if (!Number.isFinite(n)) return '0';
-  if (n === 0) return '0';
-  if (n < 0.01) return n.toFixed(4);
-  return n.toLocaleString('en-US', { minimumFractionDigits: maxFrac > 0 ? 2 : 0, maximumFractionDigits: maxFrac });
-}
-
-function short(addr) {
-  if (!addr || addr.length < 12) return addr || '';
-  return `${addr.slice(0, 4)}…${addr.slice(-4)}`;
-}
-
-function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-function escapeAttr(s) {
-  return escapeHtml(s);
 }
