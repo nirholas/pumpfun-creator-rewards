@@ -4,6 +4,13 @@
 // that test.
 
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { b58enc } = require('../lib/solana.js');
+
+/** A deterministic, valid Solana address for a test label. */
+function addr(label) {
+  return b58enc(createHash('sha256').update(String(label)).digest());
+}
 
 /** A JSON Response. */
 function json(body, status = 200, headers = {}) {
@@ -69,4 +76,4 @@ async function invoke(handler, query) {
   return { status: res.statusCode, body: res.body, headers };
 }
 
-module.exports = { json, hang, installFetch, rpcAddress, rpcAccount, invoke };
+module.exports = { addr, json, hang, installFetch, rpcAddress, rpcAccount, invoke };
