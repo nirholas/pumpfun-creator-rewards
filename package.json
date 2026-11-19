@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Look up Pump.fun creator-fee earnings by coin mint, wallet, or username.",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
