@@ -176,7 +176,13 @@ npm run deploy
 
 The service scales to zero, so it costs nothing when idle. Both the build and runtime service accounts are pinned in `cloudbuild.yaml` on purpose: the project's default compute service account was deleted, and a build that falls back to it fails.
 
-Nothing needs to be configured for the app to run. There are no environment variables and no secrets.
+Nothing needs to be configured for the app to run, and it uses no secrets. These optional environment variables tune the production server (`server.js`):
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PORT` | `8080` | Port to listen on. Cloud Run sets it. |
+| `RATE_LIMIT_PER_MINUTE` | `60` | `/api/*` requests allowed per client per minute, counted per instance. Over the limit the API answers `429` with `Retry-After`. `0` disables the limit. |
+| `TRUST_PROXY_HOPS` | `1` | How many proxies in front of the server append to `X-Forwarded-For`. The client address used for rate limiting is the entry that many places from the right. Cloud Run is one hop; set `0` when the server is exposed directly, so a forged header cannot dodge the limit. |
 
 ## License
 

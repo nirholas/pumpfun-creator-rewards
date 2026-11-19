@@ -6,11 +6,26 @@ const http = require('node:http');
 const path = require('node:path');
 const sirv = require('sirv');
 const { createApiMiddleware } = require('./lib/node-adapter.js');
+const { createRateLimiter, clientAddress } = require('./lib/rate-limit.js');
 
-const PORT = Number(process.env.PORT) || 8080;
+// A non-negative integer from the environment, or `fallback` when unset.
+// Anything else stops startup rather than running with a silent default.
+function envInt(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(raw)}`);
+  return Number(raw);
+}
+
+const PORT = envInt('PORT', 8080);
+const RATE_LIMIT_PER_MINUTE = envInt('RATE_LIMIT_PER_MINUTE', 60);
+const TRUST_PROXY_HOPS = envInt('TRUST_PROXY_HOPS', 1);
 const DIST = path.join(__dirname, 'dist');
 
-const api = createApiMiddleware();
+const api = createApiMiddleware({
+  limiter: RATE_LIMIT_PER_MINUTE > 0 ? createRateLimiter({ limit: RATE_LIMIT_PER_MINUTE }) : undefined,
+  clientKey: (req) => clientAddress(req, TRUST_PROXY_HOPS),
+});
 
 const assets = sirv(DIST, {
   etag: true,
