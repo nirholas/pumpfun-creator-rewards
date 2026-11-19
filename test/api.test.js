@@ -1,0 +1,79 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fees = require('../api/fees.js');
+const earnings = require('../api/earnings.js');
+const { json, installFetch, rpcAccount, invoke } = require('./helpers.js');
+
+const PFEE_PROGRAM = 'pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ';
+const github = (id) => [/api\.github\.com\/users\//, () => json({ id })];
+const rpc = (respond) => [/solana\.com/, respond];
+
+test('fees: a missing q is a 400', async () => {
+  const r = await invoke(fees, {});
+  assert.equal(r.status, 400);
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.deepEqual(r.body, { error: 'missing query param `q`' });
+});
+
+test('fees: a non-numeric id for an id-only platform is a 400, not a 502', async () => {
+  const r = await invoke(fees, { q: 'tiktok:someone' });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /numeric user ID/);
+});
+
+test('fees: a social account with no vault is a 404', async (t) => {
+  installFetch(t, [github(1234567), rpc(() => rpcAccount(null))]);
+  const r = await invoke(fees, { q: 'github:someone' });
+  assert.equal(r.status, 404);
+  assert.match(r.body.error, /No pump.fun creator vault found/);
+});
+
+test('fees: an RPC failure is reported as one, not as "no vault"', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  installFetch(t, [github(1234567), rpc(() => new Response('busy', { status: 429 }))]);
+  const r = await invoke(fees, { q: 'github:someone' });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error, 'Solana RPC is rate-limiting requests, try again shortly');
+});
+
+test('fees: a JSON-RPC error reply is a 502', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  installFetch(t, [github(1234567), rpc(() => json({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'x' } }))]);
+  const r = await invoke(fees, { q: 'github:someone' });
+  assert.equal(r.status, 502);
+  assert.equal(r.body.error, 'Solana RPC returned an error');
+});
+
+test('fees: GitHub rate-limiting is a 502, not "user not found"', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  installFetch(t, [[/api\.github\.com/, () => new Response('rate limited', { status: 403 })]]);
+  const r = await invoke(fees, { q: 'github:someone' });
+  assert.equal(r.status, 502);
+  assert.equal(r.body.error, 'GitHub returned HTTP 403');
+});
+
+test('earnings: an upstream 500 becomes a 502 without the upstream URL or body', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  installFetch(t, [
+    [/frontend-api-v3\.pump\.fun\/users\//, () => json({ address: 'G7kMSSkTWt5wP2UrqV5RWq9kuuppihXfCRmrmvTc56TH', username: 'alice' })],
+    [/swap-api\.pump\.fun/, () => new Response('Traceback (most recent call last)', { status: 500 })],
+  ]);
+  const r = await invoke(earnings, { q: 'alice' });
+  assert.equal(r.status, 502);
+  assert.equal(r.body.error, 'swap-api.pump.fun returned HTTP 500');
+});
+
+test('fees: a social vault owned by the pfee program resolves', async (t) => {
+  installFetch(t, [
+    github(1234567),
+    rpc(() => rpcAccount({ owner: PFEE_PROGRAM, lamports: 1, data: ['', 'base64'] })),
+    [/\/totals$/, () => json({ shareholderClaimed: { lamports: '0', sol: '0', usd: '0' } })],
+    [/\/shares\?/, () => json({ items: [], pagination: { hasMore: false } })],
+  ]);
+  const r = await invoke(fees, { q: 'github:someone' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.resolved.type, 'social');
+  assert.equal(r.body.resolved.wallet, 'G7kMSSkTWt5wP2UrqV5RWq9kuuppihXfCRmrmvTc56TH');
+  assert.equal(r.body.resolved.numericId, '1234567');
+});
