@@ -39,7 +39,11 @@ const server = http.createServer((req, res) => {
     res.end('ok');
     return;
   }
-  api(req, res, () => assets(req, res));
+  api(req, res, () => assets(req, res)).catch((err) => {
+    console.error('request failed:', err);
+    if (!res.headersSent) res.statusCode = 500;
+    res.end();
+  });
 });
 
 server.listen(PORT, () => {
