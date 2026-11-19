@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test",
     "start": "node server.js",
     "serve": "npm run build && node server.js",
     "deploy": "gcloud builds submit --config cloudbuild.yaml --region us-central1 --project aerial-vehicle-466722-p5"
