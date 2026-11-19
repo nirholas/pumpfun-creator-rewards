@@ -112,3 +112,27 @@ test('fees: an unknown bare name falls back to GitHub only when it is a valid Gi
   assert.equal((await invoke(fees, { q: 'no-such-user' })).status, 404);
   assert.equal(calls.filter((c) => c.url.includes('github')).length, 1);
 });
+
+test('SOLANA_RPC_URL replaces the public RPC and never appears in errors', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const logged = console.error;
+  const previous = process.env.SOLANA_RPC_URL;
+  process.env.SOLANA_RPC_URL = 'https://rpc.example.test/?api-key=SECRET';
+  const path = require.resolve('../lib/pump.js');
+  const handlerPath = require.resolve('../api/fees.js');
+  delete require.cache[path];
+  delete require.cache[handlerPath];
+  t.after(() => {
+    if (previous === undefined) delete process.env.SOLANA_RPC_URL;
+    else process.env.SOLANA_RPC_URL = previous;
+    delete require.cache[path];
+    delete require.cache[handlerPath];
+  });
+
+  const { calls } = installFetch(t, [github(1234567), [/rpc\.example\.test/, () => new Response('down', { status: 500 })]]);
+  const r = await invoke(require('../api/fees.js'), { q: 'github:someone' });
+  assert.equal(r.status, 502);
+  assert.ok(calls.some((c) => c.url.startsWith('https://rpc.example.test/')));
+  assert.doesNotMatch(JSON.stringify(r.body), /SECRET/);
+  for (const call of logged.mock.calls) assert.doesNotMatch(call.arguments.join(' '), /SECRET/);
+});
