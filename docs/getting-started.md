@@ -1,20 +1,23 @@
 # Getting started with pumpfun-creator-rewards
 
-Look up Pump.fun creator-fee earnings by coin mint, wallet, or username.
+pumpfun-creator-rewards is a Node.js web app and JSON API that shows what a Pump.fun creator earned in fee-sharing rewards, by coin mint, wallet, username or social handle. It is not published to npm: run it from a clone.
 
-## Install
+## Install and run
 
-```bash
-npm install
-```
-
-## Verify the install
-
-Clone the repository and run its checks to confirm everything works on your machine (Node 22 or newer):
+Node 22.20+ or 24.5+ is required.
 
 ```bash
 git clone https://github.com/nirholas/pumpfun-creator-rewards.git
 cd pumpfun-creator-rewards
+npm install
+npm run dev      # http://localhost:3000
+```
+
+## Check your setup
+
+Run the checks to confirm everything works on your machine:
+
+```bash
 npm ci
 npm run lint && npm test && npm run build
 ```

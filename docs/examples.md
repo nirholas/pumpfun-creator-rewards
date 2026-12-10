@@ -1,6 +1,6 @@
 # pumpfun-creator-rewards examples
 
-Look up Pump.fun creator-fee earnings by coin mint, wallet, or username.
+Runnable snippets for pumpfun-creator-rewards, a web app and JSON API for Pump.fun creator-reward earnings.
 
 ## Example 1
 

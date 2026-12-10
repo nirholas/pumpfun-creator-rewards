@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 title: "pumpfun-creator-rewards"
-abstract: "Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username. Single-page web app with a JSON API. Live data, no mocks. Deploys to Vercel."
+abstract: "Node.js web app and JSON API that shows what a Pump.fun creator earned in fee-sharing rewards, in total and per coin, by coin mint, wallet address, username or social handle. Runs as one container on Google Cloud Run."
 repository-code: "https://github.com/nirholas/pumpfun-creator-rewards"
 url: "https://three.ws"
 authors:

@@ -4,12 +4,13 @@ Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and ot
 
 ## What this repository is
 
-Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username. Single-page web app with a JSON API. Live data, no mocks. Runs as one container on Google Cloud Run.
+pumpfun-creator-rewards is a Node.js web app and JSON API that shows what a Pump.fun creator earned in fee-sharing rewards, in total and per coin, by coin mint, wallet, username or social handle. It reads Pump.fun's public endpoints and Solana RPC live, and runs as one container on Google Cloud Run. The npm package name is `pumpfun-creator-fees` (private, not published).
 
 - Homepage: https://nirholas.github.io/pumpfun-creator-rewards/
 - Source: https://github.com/nirholas/pumpfun-creator-rewards
 - Primary language: JavaScript
-- License: Other (see the LICENSE file)
+- License: all rights reserved (see the LICENSE file); GitHub shows it as "Other"
+- Node: `^22.20.0 || >=24.5.0` (`engines` in `package.json`)
 
 ## Repository layout
 
@@ -18,9 +19,9 @@ Look up Pump.fun creator-reward earnings by coin mint, wallet address, or userna
 - `src/`: the Vite web app (`src/format.js` holds the DOM-free helpers)
 - `test/`: node:test suite; `test/helpers.js` mocks `fetch`, so tests never touch the network
 - `scripts/lint.js`: the lint check
-- `plugins/`: Claude Code plugin with the lookup skill
-- `docs/`
-- `server.js`: production server
+- `plugins/pumpfun-creator-rewards/`: Claude Code plugin with the `creator-rewards-lookup` skill (`.claude-plugin/marketplace.json` lists it)
+- `docs/`: the GitHub Pages site (`index.html`, `sitemap.xml`, `llms.txt`) and two guides; Pages serves this folder
+- `server.js`: production server (static `dist/`, `/api/*`, `/health`, security headers, rate limiting)
 - `README.md`
 - `LICENSE`
 - `package.json`
@@ -39,11 +40,16 @@ npm install
 | dev | `npm run dev` |
 | lint | `npm run lint` |
 | test | `npm test` |
-| start | `npm start` |
+| start | `npm start` (needs a prior `npm run build`) |
+| build and serve | `npm run serve` |
 | build | `npm run build` |
 | build image | `docker build .` |
 
 Run the test and lint commands above before you consider a change finished. If a command fails on code you did not touch, say so in your report instead of silently skipping it.
+
+## Upstream routes
+
+Every lookup depends on undocumented Pump.fun routes named in `lib/pump.js` (`swap-api.pump.fun` and `frontend-api-v3.pump.fun`). On 2026-12-10 they answered 404 or 403, so the live API fails. If you are asked to repair lookups, start there, and keep tests on the mocked `fetch` in `test/helpers.js`.
 
 ## Conventions
 

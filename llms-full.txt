@@ -1,19 +1,22 @@
 # pumpfun-creator-rewards
 
-> Look up Pump.fun creator-reward earnings by coin mint, wallet address, or username. Single-page web app with a JSON API. Live data, no mocks. Runs as one container on Google Cloud Run.
+> pumpfun-creator-rewards is a Node.js web app and JSON API that shows what a Pump.fun creator earned in fee-sharing rewards, in total and per coin, by coin mint, wallet address, username or social handle. It reads Pump.fun's public endpoints and Solana RPC live and runs as one container on Google Cloud Run.
 
-# pumpfun-creator-fees
+pumpfun-creator-rewards is a small Node.js web app and JSON API that shows how much a Pump.fun creator has earned in fee-sharing rewards, in total and coin by coin, from a coin mint, a wallet address, a pump.fun username or a social account (GitHub, X, TikTok and others). It reads Pump.fun's public endpoints and Solana RPC live, keeps no database and holds no keys.
 
-Look up Pump.fun creator-reward earnings by **coin mint**, **wallet address**, or **username**.
+**Status (checked 2026-12-10):** the Pump.fun endpoints this project reads (`swap-api.pump.fun` fee-sharing and timeline routes, `frontend-api-v3.pump.fun` coin and user routes) answer 404 or 403 from here, so lookups through the hosted instance fail until `lib/pump.js` is pointed at Pump.fun's current routes. The undocumented endpoints can change without notice. See the [FAQ](#faq).
 
-Single-page web app with a JSON API. Live data, no mocks. Ships as one container on Google Cloud Run.
-
-**Live:** <https://pumpfun-creator-rewards-lp642k3kpa-uc.a.run.app>
-
-Try it directly:
+Hosted instance: <https://pumpfun-creator-rewards-lp642k3kpa-uc.a.run.app> (Google Cloud Run). Docs: <https://nirholas.github.io/pumpfun-creator-rewards/>.
 
 ```bash
-curl "https://pumpfun-creator-rewards-lp642k3kpa-uc.a.run.app/api/fees?q=<mint|wallet|username>"
+# run it yourself (Node 22.20+ or 24.5+)
+git clone https://github.com/nirholas/pumpfun-creator-rewards.git
+cd pumpfun-creator-rewards
+npm install
+npm run dev          # web app and API on http://localhost:3000
+
+# query the JSON API
+curl "http://localhost:3000/api/fees?q=<mint|wallet|username>"
 ```
 
 ## What it shows
@@ -33,7 +36,7 @@ This is the part worth understanding, because pump.fun does not hand it to you.
 
 The wallet totals endpoint accepts a `mint` query param, but **ignores it**: filtering by mint returns byte-identical numbers to the unfiltered call, even for a mint the wallet has no share in. Anything that presents `totals?mint=X` as "what coin X earned" is really showing the creator's lifetime total across every coin.
 
-The real per-coin figure comes from each coin's **distribution timeline**. Every `distribution` event lists the exact lamports paid to each recipient, so summing the entries addressed to the wallet gives what that coin actually paid it. Across a 53-coin creator, those per-coin sums add up to within **0.0004%** of the wallet's reported lifetime `shareholderClaimed`, which is the check that says the method is sound. Every response includes a `reconciliation` block reporting that delta, so drift is visible rather than silent.
+The real per-coin figure comes from each coin's **distribution timeline**. Every `distribution` event lists the exact lamports paid to each recipient, so summing the entries addressed to the wallet gives what that coin actually paid it. `/api/earnings` includes a `reconciliation` block that compares the summed distributions with the wallet's own reported `shareholderClaimed` and reports the delta, so drift is visible rather than silent.
 
 One honest limitation: pump.fun reports **unclaimed** fees only at the wallet level, so unclaimed cannot be attributed per coin. Per-coin numbers are therefore amounts *distributed* (paid out), and they reconcile against `shareholderClaimed`, not `shareholderTotalEarned`. The UI says so.
 
@@ -65,7 +68,7 @@ Amounts carry an exact `lamports` integer string alongside `sol` and `usd`. `sol
 
 ### `GET /api/fees?q=<mint|wallet|username>`
 
-Fast summary: the resolved identity, lifetime totals, and every coin sharing fees with the wallet (fully paginated: a creator with 53 coins returns 53, not the first page).
+Fast summary: the resolved identity, lifetime totals, and every coin sharing fees with the wallet (fully paginated: every coin is returned, not just the first page).
 
 ```jsonc
 {
@@ -101,7 +104,7 @@ Fast summary: the resolved identity, lifetime totals, and every coin sharing fee
 
 ### `GET /api/earnings?q=<mint|wallet|username>`
 
-The intelligence view. Same shape, plus what each coin actually paid. Walks one timeline per coin (concurrency-capped and cached), so it is heavier than `/api/fees`: around 1.7s cold for a 53-coin creator, and the UI renders the summary first and fills this in when it lands.
+The intelligence view. Same shape, plus what each coin actually paid. Walks one timeline per coin (concurrency-capped and cached), so it is heavier than `/api/fees`, and the UI renders the summary first and fills this in when it lands.
 
 ```jsonc
 {
@@ -176,7 +179,7 @@ npm run dev          # vite on :3000, all four /api routes served by middleware
 
 Open <http://localhost:3000> and try a mint, wallet, or username.
 
-Checks (the same ones CI runs):
+Checks (Node 22.20+ or 24.5+ is required, see `engines` in `package.json`):
 
 ```bash
 npm run lint         # node --check on every JS file, JSON manifests parse
@@ -211,7 +214,48 @@ npm run deploy
 
 The service scales to zero, so it costs nothing when idle. Both the build and runtime service accounts are pinned in `cloudbuild.yaml` on purpose: the project's default compute service account was deleted, and a build that falls back to it fails.
 
-Nothing needs to be configured for the app to run. There are no environment variables and no secrets.
+Nothing needs to be configured for the app to run, and it needs no secrets. These optional environment variables tune the server:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PORT` | `8080` | Port to listen on. Cloud Run sets it. |
+| `RATE_LIMIT_PER_MINUTE` | `60` | `/api/*` requests allowed per client per minute, counted per instance. Over the limit the API answers `429` with `Retry-After`. `0` disables the limit. |
+| `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | Solana JSON-RPC endpoint for vault and sharing-config reads. The public endpoint rate-limits hard; a private one avoids `503`s on social lookups. The URL is never logged or returned, so it may carry an API key. |
+| `TRUST_PROXY_HOPS` | `1` | How many proxies in front of the server append to `X-Forwarded-For`. The client address used for rate limiting is the entry that many places from the right. Cloud Run is one hop; set `0` when the server is exposed directly, so a forged header cannot dodge the limit. |
+
+## FAQ
+
+### How do I see how much a Pump.fun creator has earned?
+
+Run the app (or call the hosted instance) with a coin mint, a wallet address, a pump.fun username or a `platform:user` handle. `GET /api/fees?q=<input>` returns lifetime claimed, unclaimed and total earned in SOL and USD plus every coin that shares fees with the wallet. `GET /api/earnings?q=<input>` adds what each coin actually paid.
+
+### What can I search by?
+
+A coin mint or wallet address (32 to 44 base58 characters), a pump.fun username, or `platform:user`: `github:` (alias `gh:`) and `pump:` take a username, `x:` (alias `twitter:`) takes a handle or numeric id, and `tiktok:`, `discord:`, `reddit:`, `youtube:` and `twitch:` take the numeric user id. A bare name Pump.fun does not know is also tried as a GitHub login.
+
+### Why not just use Pump.fun's own totals endpoint with a mint?
+
+Its `mint` filter is ignored upstream: a filtered call returns the same numbers as an unfiltered one, even for a mint the wallet has no share in. This project instead sums the `distribution` events in each coin's timeline that were paid to the wallet, and reports the difference from the wallet's reported claimed total in `reconciliation`.
+
+### Why is there no per-coin unclaimed figure?
+
+Pump.fun reports unclaimed fees only at the wallet level. Per-coin numbers are amounts already distributed (paid out), so they reconcile against `shareholderClaimed`, not `shareholderTotalEarned`.
+
+### Does it need an API key, and can it move funds?
+
+No key is needed and none is stored. Every endpoint is a read-only `GET` and the server never signs a transaction. The only optional settings are the environment variables in the table under Deploy, such as `SOLANA_RPC_URL` for a private RPC.
+
+### Is the hosted instance working right now?
+
+Not at the last check (2026-12-10): the Pump.fun routes it depends on return 404 or 403, so lookups fail. The routes are undocumented and Pump.fun can change them. Running your own copy makes the same upstream calls, so it hits the same 404s.
+
+### What do the error statuses mean?
+
+`400` for missing or malformed input, `404` when the input resolves to nothing, `429` when your client is over the rate limit (default 60 requests a minute per client, see `Retry-After`), `502` for an unusable upstream reply, `503` when Pump.fun is rate-limiting the server and `504` when an upstream call took longer than 10 seconds.
+
+### Is this affiliated with Pump.fun?
+
+No. It is an independent client of Pump.fun's public but undocumented endpoints, plus Solana JSON-RPC, GitHub's users API and x.com or Nitter pages for handle lookups.
 
 ## License
 
@@ -219,7 +263,7 @@ All rights reserved. See [LICENSE](LICENSE).
 
 ## Documentation
 
-Full documentation site: **https://nirholas.github.io/pumpfun-creator-rewards/**
+Documentation site: **https://nirholas.github.io/pumpfun-creator-rewards/**
 
 - [Getting started](docs/getting-started.md) covers install and first run.
 - [Examples](docs/examples.md) has copy-paste snippets.
@@ -227,3 +271,36 @@ Full documentation site: **https://nirholas.github.io/pumpfun-creator-rewards/**
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=nirholas/pumpfun-creator-rewards&type=Date)](https://www.star-history.com/#nirholas/pumpfun-creator-rewards&Date)
+
+<!-- three.ws:growth -->
+## Support the project
+
+If pumpfun-creator-rewards saves you time, **[star it on GitHub](https://github.com/nirholas/pumpfun-creator-rewards)**. Stars are how other developers and AI agents find the repositories worth trusting, and they cost you one click.
+
+Know someone who would use it? [Post on X](https://twitter.com/intent/tweet?text=pumpfun-creator-rewards%3A%20Look%20up%20Pump.fun%20creator-reward%20earnings%20by%20coin%20mint%2C%20wallet%20address%2C%20or%20username&url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fpumpfun-creator-rewards) · [Share on Bluesky](https://bsky.app/intent/compose?text=pumpfun-creator-rewards%3A%20Look%20up%20Pump.fun%20creator-reward%20earnings%20by%20coin%20mint%2C%20wallet%20address%2C%20or%20username%20https%3A%2F%2Fgithub.com%2Fnirholas%2Fpumpfun-creator-rewards) · [Share on LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fpumpfun-creator-rewards) · [Submit to Hacker News](https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fgithub.com%2Fnirholas%2Fpumpfun-creator-rewards&t=pumpfun-creator-rewards%3A%20Look%20up%20Pump.fun%20creator-reward%20earnings%20by%20coin%20mint%2C%20wallet%20address%2C%20or%20username) · [Share on Reddit](https://www.reddit.com/submit?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fpumpfun-creator-rewards&title=pumpfun-creator-rewards%3A%20Look%20up%20Pump.fun%20creator-reward%20earnings%20by%20coin%20mint%2C%20wallet%20address%2C%20or%20username)
+
+## Built for AI agents too
+
+Coding agents and LLM tooling can read this repo directly: [AGENTS.md](./AGENTS.md), [llms.txt](./llms.txt), [llms-full.txt](./llms-full.txt). Point an agent at `https://github.com/nirholas/pumpfun-creator-rewards` and it has the context it needs.
+
+## More from the same author
+
+- [All repositories by nirholas](https://github.com/nirholas/nirholas#readme): the full catalog, grouped by topic
+- [three.ws](https://three.ws): the platform for 3D AI agents with Solana wallets, a skill marketplace and x402 payments
+- Questions or ideas: [open an issue](https://github.com/nirholas/pumpfun-creator-rewards/issues) or [start a discussion](https://github.com/nirholas/pumpfun-creator-rewards/discussions)
+
+## Contributors
+
+[![Contributors](https://contrib.rocks/image?repo=nirholas/pumpfun-creator-rewards)](https://github.com/nirholas/pumpfun-creator-rewards/graphs/contributors)
+
+<!-- /three.ws:growth -->
+
+<!-- nirholas:watermark -->
+
+---
+
+<p align="center">
+  Built by <a href="https://github.com/nirholas"><b>nirholas</b></a> · <a href="https://x.com/nichxbt">@nichxbt</a> · <a href="https://github.com/nirholas">github.com/nirholas</a>
+</p>
+
+<!-- /nirholas:watermark -->

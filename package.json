@@ -3,7 +3,29 @@
   "name": "pumpfun-creator-fees",
   "version": "0.1.0",
   "private": true,
-  "description": "Look up Pump.fun creator-fee earnings by coin mint, wallet, or username.",
+  "description": "Node.js web app and JSON API that shows how much a Pump.fun creator earned in fee-sharing rewards, per coin and in total, by mint, wallet, username or social handle.",
+  "keywords": [
+    "pump-fun",
+    "pumpfun",
+    "solana",
+    "creator-rewards",
+    "creator-fees",
+    "fee-sharing",
+    "analytics",
+    "solana-api",
+    "web3",
+    "crypto",
+    "vite",
+    "cloud-run"
+  ],
+  "homepage": "https://nirholas.github.io/pumpfun-creator-rewards/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nirholas/pumpfun-creator-rewards.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nirholas/pumpfun-creator-rewards/issues"
+  },
   "engines": {
     "node": "^22.20.0 || >=24.5.0"
   },
